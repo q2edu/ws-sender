@@ -300,18 +300,26 @@ export default function WhatsAppSender() {
                 </div>
                 <div className="status-indicator" style={{ marginTop: 0 }}>
                   <div className={`status-dot ${status.toLowerCase()}`}></div>
-                  <span>{status === 'READY' ? '已连接并同步' : status === 'AUTHENTICATING' ? '等待扫码登录' : '未连接'}</span>
+                  <span>{status === 'READY' ? '已连接并同步' : status === 'AUTHENTICATING' ? (qrCode ? '等待扫码登录' : '正在生成二维码') : '未连接'}</span>
                 </div>
               </div>
 
-              {status === 'AUTHENTICATING' && qrCode && (
+              {status === 'AUTHENTICATING' && (
                 <div className="qr-box">
-                  {/* eslint-disable-next-line @next/next/no-img-element -- QR code is a short-lived data URL from qrcode. */}
-                  <img src={qrCode} alt="WhatsApp Login" />
-                  <p style={{ marginTop: '0.5rem', fontSize: '0.85rem', color: '#000' }}>请使用 WhatsApp 扫码登录</p>
+                  {qrCode ? (
+                    <>
+                      {/* eslint-disable-next-line @next/next/no-img-element -- QR code is a short-lived data URL from qrcode. */}
+                      <img src={qrCode} alt="WhatsApp Login" />
+                      <p style={{ marginTop: '0.5rem', fontSize: '0.85rem', color: '#000' }}>请使用 WhatsApp 扫码登录</p>
+                    </>
+                  ) : (
+                    <>
+                      <div className="spinner" style={{ margin: '0 auto 0.75rem' }}></div>
+                      <p style={{ fontSize: '0.85rem', color: '#000' }}>正在生成登录二维码，请稍等...</p>
+                    </>
+                  )}
                 </div>
               )}
-
               {status === 'READY' && (
                 <div className="form-group" style={{ marginTop: '2rem', flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: '0.5rem' }}>

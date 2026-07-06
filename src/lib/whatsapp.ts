@@ -14,6 +14,7 @@ declare global {
   var waClient: Client | undefined;
   var waQR: string | null;
   var waStatus: 'DISCONNECTED' | 'AUTHENTICATING' | 'READY';
+  var waClientStartedAt: number | undefined;
   var waQueue: QueueItem[];
   var isProcessingQueue: boolean;
   var waLogs: { time: number; type: 'info' | 'sent' | 'error' | 'pending'; msg: string }[];
@@ -46,6 +47,24 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const getErrorMessage = (error: unknown) => error instanceof Error ? error.message : String(error);
 
+const QR_STARTUP_TIMEOUT_MS = 45000;
+
+const resetClient = async () => {
+  const client = global.waClient;
+  global.waClient = undefined;
+  global.waClientStartedAt = undefined;
+  global.waStatus = 'DISCONNECTED';
+  global.waQR = null;
+  global.waRawContactsCache = undefined;
+
+  if (client) {
+    try {
+      await client.destroy();
+    } catch (error) {
+      console.warn('Failed to destroy stale WhatsApp client', error);
+    }
+  }
+};
 
 const browserCandidates = [
   process.env.PUPPETEER_EXECUTABLE_PATH,
@@ -140,11 +159,30 @@ async function processQueue() {
 }
 
 export const initClient = () => {
+  if (
+    global.waClient &&
+    global.waStatus !== 'READY' &&
+    !global.waQR &&
+    global.waClientStartedAt &&
+    Date.now() - global.waClientStartedAt > QR_STARTUP_TIMEOUT_MS
+  ) {
+    addLog('error', '二维码生成超时，正在自动重启 WhatsApp 客户端...');
+    const staleClient = global.waClient;
+    global.waClient = undefined;
+    global.waClientStartedAt = undefined;
+    global.waStatus = 'DISCONNECTED';
+    staleClient.destroy()
+      .catch((error) => console.warn('Failed to destroy stale WhatsApp client', error))
+      .finally(() => initClient());
+    return;
+  }
+
   if (!global.waClient) {
     global.waQR = null;
-    global.waStatus = 'DISCONNECTED';
+    global.waStatus = 'AUTHENTICATING';
+    global.waClientStartedAt = Date.now();
 
-    addLog('info', '正在启动 WhatsApp 客户端...');
+    addLog('info', '正在启动 WhatsApp 客户端并生成登录二维码...');
     global.waClient = new Client({
       authStrategy: new LocalAuth(),
       puppeteer: {
@@ -167,6 +205,7 @@ export const initClient = () => {
     global.waClient.on('ready', () => {
       global.waStatus = 'READY';
       global.waQR = null;
+      global.waClientStartedAt = undefined;
       addLog('info', 'WhatsApp 客户端已就绪并完成同步！');
       if (global.waQueue.length > 0) {
         processQueue().catch((error) => {
@@ -178,6 +217,7 @@ export const initClient = () => {
     global.waClient.on('disconnected', () => {
       global.waStatus = 'DISCONNECTED';
       global.waQR = null;
+      global.waClientStartedAt = Date.now();
       global.waRawContactsCache = undefined;
       addLog('error', 'WhatsApp 客户端已断开连接！');
       global.waClient?.initialize().catch(console.error);
@@ -185,12 +225,15 @@ export const initClient = () => {
 
     global.waClient.on('auth_failure', (msg) => {
       addLog('error', `账号验证失败: ${msg}`);
-      global.waStatus = 'DISCONNECTED';
+      resetClient()
+        .then(() => setTimeout(() => initClient(), 1000))
+        .catch((error) => addLog('error', `重置 WhatsApp 客户端失败: ${getErrorMessage(error)}`));
     });
 
     global.waClient.initialize().catch((error) => {
       addLog('error', `WhatsApp 客户端启动失败: ${getErrorMessage(error)}`);
       global.waClient = undefined;
+      global.waClientStartedAt = undefined;
       global.waStatus = 'DISCONNECTED';
       global.waQR = null;
     });
@@ -208,6 +251,7 @@ export const logoutClient = async () => {
     } finally {
       try { await global.waClient.destroy(); } catch {}
       global.waClient = undefined;
+      global.waClientStartedAt = undefined;
       global.waStatus = 'DISCONNECTED';
       global.waQR = null;
       global.waRawContactsCache = undefined;
